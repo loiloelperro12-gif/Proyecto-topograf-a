@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Visualizador Topográfico Simple</title>
+    <style>
+        body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; padding: 20px; background-color: #f0f2f5; }
+        h1 { color: #333; }
+        
+        /* Contenedor principal */
+        .container { display: flex; gap: 20px; width: 100%; max-width: 1000px; flex-wrap: wrap; }
+        
+        /* Panel de control */
+        .controls { flex: 1; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .input-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; }
+        input { width: 100%; padding: 8px; box-sizing: border-box; margin-bottom: 10px; }
+        button { width: 100%; padding: 10px; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; }
+        button:hover { background-color: #0056b3; }
+        button.secondary { background-color: #6c757d; margin-top: 10px; }
+
+        /* Tabla de puntos */
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: center; }
+        th { background-color: #f8f9fa; }
+
+        /* Área de dibujo */
+        .canvas-container { flex: 2; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); display: flex; justify-content: center; align-items: center; }
+        canvas { border: 2px solid #333; background-color: #fff; cursor: crosshair; }
+    </style>
+</head>
+<body>
+
+    <h1>Levantamiento Topográfico Web</h1>
+
+    <div class="container">
+        <div class="controls">
+            <h3>Ingresar Coordenadas</h3>
+            <div class="input-group">
+                <label>Coordenada X (Este)</label>
+                <input type="number" id="coordX" placeholder="Ej: 100.50">
+                
+                <label>Coordenada Y (Norte)</label>
+                <input type="number" id="coordY" placeholder="Ej: 200.00">
+            </div>
+            <button onclick="agregarPunto()">Agregar Punto</button>
+            <button class="secondary" onclick="borrarUltimo()">Borrar Último</button>
+            <button class="secondary" style="background-color: #dc3545;" onclick="reiniciar()">Reiniciar Todo</button>
+
+            <h3>Tabla de Puntos</h3>
+            <div style="max-height: 300px; overflow-y: auto;">
+                <table id="pointsTable">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>X (Este)</th>
+                            <th>Y (Norte)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="canvas-container">
+            <canvas id="topoCanvas" width="600" height="500"></canvas>
+        </div>
+    </div>
+
+    <script>
+        // Array para guardar los puntos almacenados
+        let puntos = [];
+        const canvas = document.getElementById('topoCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function agregarPunto() {
+            const xVal = parseFloat(document.getElementById('coordX').value);
+            const yVal = parseFloat(document.getElementById('coordY').value);
+
+            if (isNaN(xVal) || isNaN(yVal)) {
+                alert("Por favor ingresa coordenadas válidas.");
+                return;
+            }
+
+            // Agregar al array
+            puntos.push({ x: xVal, y: yVal });
+
+            // Actualizar tabla y dibujo
+            actualizarTabla();
+            dibujarLevantamiento();
+            
+            // Limpiar inputs
+            document.getElementById('coordX').value = '';
+            document.getElementById('coordY').value = '';
+            document.getElementById('coordX').focus();
+        }
+
+        function borrarUltimo() {
+            puntos.pop();
+            actualizarTabla();
+            dibujarLevantamiento();
+        }
+
+        function reiniciar() {
+            if(confirm("¿Estás seguro de borrar todo el levantamiento?")) {
+                puntos = [];
+                actualizarTabla();
+                dibujarLevantamiento();
+            }
+        }
+
+        function actualizarTabla() {
+            const tbody = document.querySelector('#pointsTable tbody');
+            tbody.innerHTML = '';
+            puntos.forEach((p, index) => {
+                const row = `<tr><td>${index + 1}</td><td>${p.x}</td><td>${p.y}</td></tr>`;
+                tbody.innerHTML += row;
+            });
+        }
+
+        function dibujarLevantamiento() {
+            // Limpiar el canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (puntos.length === 0) return;
+
+            // 1. Calcular los límites (Bounding Box) para auto-escalado
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            
+            puntos.forEach(p => {
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+            });
+
+            // Si solo hay un punto, damos un margen artificial
+            if (minX === maxX) { minX -= 10; maxX += 10; }
+            if (minY === maxY) { minY -= 10; maxY += 10; }
+
+            // Márgenes del canvas (padding)
+            const padding = 50;
+            const width = canvas.width - (padding * 2);
+            const height = canvas.height - (padding * 2);
+
+            // Rangos de los datos
+            const rangeX = maxX - minX;
+            const rangeY = maxY - minY;
+
+            // Factor de escala (cuántos píxeles por unidad de coordenada)
+            // Usamos el menor para mantener la proporción (aspect ratio)
+            const scaleX = width / rangeX;
+            const scaleY = height / rangeY;
+            const scale = Math.min(scaleX, scaleY);
+
+            // Función para convertir coordenada real a pixel en pantalla
+            // NOTA: En computación Y crece hacia abajo, en topografía hacia arriba. Invertimos Y.
+            function toScreenX(val) {
+                return padding + (val - minX) * scale;
+            }
+            function toScreenY(val) {
+                return canvas.height - padding - (val - minY) * scale; 
+            }
+
+            // 2. Dibujar Ejes o Cuadrícula simple (opcional, fondo gris claro)
+            ctx.strokeStyle = '#eee';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            // Podrías agregar una cuadrícula aquí si quisieras
+            ctx.stroke();
+
+            // 3. Dibujar Líneas (Poligonal)
+            ctx.strokeStyle = '#007bff';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            if (puntos.length > 0) {
+                ctx.moveTo(toScreenX(puntos[0].x), toScreenY(puntos[0].y));
+                for (let i = 1; i < puntos.length; i++) {
+                    ctx.lineTo(toScreenX(puntos[i].x), toScreenY(puntos[i].y));
+                }
+                // Si quieres cerrar el polígono automáticamente, descomenta la siguiente línea:
+                // ctx.closePath(); 
+            }
+            ctx.stroke();
+
+            // 4. Dibujar Puntos (Estaciones)
+            ctx.fillStyle = 'red';
+            puntos.forEach((p, index) => {
+                const px = toScreenX(p.x);
+                const py = toScreenY(p.y);
+                
+                ctx.beginPath();
+                ctx.arc(px, py, 4, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Dibujar etiqueta de número
+                ctx.fillStyle = 'black';
+                ctx.font = '12px Arial';
+                ctx.fillText(`P${index + 1}`, px + 8, py - 8);
+                ctx.fillStyle = 'red'; // Restaurar color para el siguiente punto
+            });
+            
+            // 5. Dibujar Norte (flecha simple en esquina)
+            ctx.fillStyle = 'black';
+            ctx.fillText("N", 20, 30);
+            ctx.beginPath();
+            ctx.moveTo(25, 35);
+            ctx.lineTo(25, 10);
+            ctx.lineTo(20, 18);
+            ctx.moveTo(25, 10);
+            ctx.lineTo(30, 18);
+            ctx.stroke();
+        }
+    </script>
+</body>
+</html>
